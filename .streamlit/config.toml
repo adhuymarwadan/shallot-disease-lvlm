@@ -1,0 +1,4 @@
+# Tema native Streamlit — hijau pertanian. Mengikuti mode terang/gelap pengguna.
+[theme]
+primaryColor = "#2e7d32"
+font = "sans serif"
