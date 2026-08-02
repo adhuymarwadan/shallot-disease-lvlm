@@ -4,7 +4,6 @@ Model dipanggil via OpenRouter (Qwen3-VL-8B). Butuh OPENROUTER_API_KEY di .env.
 
 Jalankan: streamlit run app/streamlit_app.py
 """
-import re
 import sys
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from PIL import Image
 
 from src.model.inference_api import predict, DEFAULT_MODEL
 from src.prompts.templates import ALL_PROMPTS
-from src.utils.parser import parse_output
+from src.utils.parser import parse_output, extract_confidence
 from src.disease_info import DISEASE_INFO
 
 st.set_page_config(
@@ -34,12 +33,6 @@ CLASS_STYLE = {
     "Rust":                 ("🟠", "error"),
     "Healthy Leaf":         ("✅", "success"),
 }
-
-
-def extract_confidence(raw: str) -> str | None:
-    """Ambil tingkat keyakinan dari output model bila ada (High/Medium/Low)."""
-    m = re.search(r"confidence\s*:\s*(high|medium|low)", raw, re.IGNORECASE)
-    return m.group(1).capitalize() if m else None
 
 
 def render_result(pred: str, raw: str):

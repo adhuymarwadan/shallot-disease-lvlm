@@ -23,6 +23,11 @@ seaborn>=0.12.0
 # App
 streamlit>=1.32.0
 
+# API backend (mobile ↔ LVLM)
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+
 # API inference (OpenRouter — jalur remote, alternatif model lokal)
 openai>=1.40.0
 

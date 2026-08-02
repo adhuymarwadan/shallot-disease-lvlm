@@ -1,6 +1,7 @@
 """
 Parser output teks model → label kelas baku.
 """
+import re
 
 # Kata kunci per kelas untuk fuzzy matching
 CLASS_KEYWORDS = {
@@ -21,7 +22,6 @@ def _extract_class_field(text: str) -> str | None:
     final menang atas kelas yang cuma disebut di teks reasoning.
     Contoh: 'CLASS: Rust' → 'Rust' ; '...DIAGNOSIS: Downy Mildew' → 'Downy Mildew'
     """
-    import re
     matches = re.findall(r"(?:class|diagnosis)\s*:\s*(.+)", text, re.IGNORECASE)
     if not matches:
         return None
@@ -62,6 +62,12 @@ def parse_output(raw_text: str) -> str:
     return "UNKNOWN"
 
 
+def extract_confidence(raw: str) -> str | None:
+    """Ambil tingkat keyakinan dari output model bila ada (High/Medium/Low)."""
+    m = re.search(r"confidence\s*:\s*(high|medium|low)", raw, re.IGNORECASE)
+    return m.group(1).capitalize() if m else None
+
+
 if __name__ == "__main__":
     # Self-check sederhana
     tests = [
@@ -86,4 +92,9 @@ if __name__ == "__main__":
         if result != expected:
             all_pass = False
         print(f"{status}  '{raw[:40]}...' → {result} (expected: {expected})")
+
+    assert extract_confidence("CLASS: Rust\nCONFIDENCE: High\nREASON: x") == "High"
+    assert extract_confidence("no confidence field here") is None
+    print("✓  extract_confidence")
+
     print("Semua test lulus!" if all_pass else "Ada test gagal.")
