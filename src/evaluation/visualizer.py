@@ -1,12 +1,15 @@
 """
 Visualisasi hasil evaluasi untuk Bab IV skripsi.
-Baca openrouter_metrics.json → hasilkan PNG:
+Baca results/<nama-model>/metrics.json → hasilkan PNG:
   - confusion matrix per prompt
   - bar chart perbandingan accuracy & macro-F1 antar prompt
 
 Jalankan: python -m src.evaluation.visualizer
-          python -m src.evaluation.visualizer results/metrics/openrouter_metrics.json
+          OPENROUTER_MODEL=qwen/qwen3-vl-32b-instruct python -m src.evaluation.visualizer
+
+Figur disimpan ke results/<nama-model>/figures/ dan memakai angka split TEST.
 """
+import os
 import sys
 import json
 from pathlib import Path
@@ -17,19 +20,25 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from src.utils.parser import VALID_CLASSES
-from src.paths import METRICS_DIR, FIGURES_DIR
+from src.model.inference_api import DEFAULT_MODEL
+from src.paths import dir_hasil
 
 SHORT = ["PB", "BLB", "DM", "Rust", "HL"]  # label ringkas sesuai urutan VALID_CLASSES
 
 
 def plot_confusion(cm_dict: dict, title: str, out_path: Path):
     """Gambar confusion matrix (baris=aktual, kolom=prediksi) sebagai heatmap."""
-    matrix = [[cm_dict.get(t, {}).get(p, 0) for p in VALID_CLASSES] for t in VALID_CLASSES]
+    # Kolom UNKNOWN hanya ditampilkan bila memang ada gambar yang gagal
+    # diklasifikasi — supaya tiap baris berjumlah sama dengan support.
+    ada_unknown = any(row.get("UNKNOWN") for row in cm_dict.values())
+    kolom = VALID_CLASSES + (["UNKNOWN"] if ada_unknown else [])
+    kolom_pendek = SHORT + (["UNK"] if ada_unknown else [])
+    matrix = [[cm_dict.get(t, {}).get(p, 0) for p in kolom] for t in VALID_CLASSES]
 
-    plt.figure(figsize=(6, 5))
+    plt.figure(figsize=(6.6 if ada_unknown else 6, 5))
     sns.heatmap(
         matrix, annot=True, fmt="d", cmap="Blues", cbar=False,
-        xticklabels=SHORT, yticklabels=SHORT, square=True,
+        xticklabels=kolom_pendek, yticklabels=SHORT, square=True,
         linewidths=0.5, linecolor="lightgray",
     )
     plt.title(title)
@@ -42,7 +51,8 @@ def plot_confusion(cm_dict: dict, title: str, out_path: Path):
     print(f"  tersimpan: {out_path}")
 
 
-def plot_accuracy_comparison(per_prompt: dict, out_path: Path):
+def plot_accuracy_comparison(per_prompt: dict, out_path: Path, n_samples: int | None = None,
+                             model: str = ""):
     """Bar chart accuracy & macro-F1 antar prompt."""
     names = list(per_prompt.keys())
     acc = [per_prompt[n]["accuracy"] * 100 for n in names]
@@ -60,7 +70,9 @@ def plot_accuracy_comparison(per_prompt: dict, out_path: Path):
     plt.xticks(list(x), names)
     plt.ylabel("Persen (%)")
     plt.ylim(0, 100)
-    plt.title("Perbandingan Prompt — Qwen3-VL-8B (zero-shot)")
+    nama_model = model.split("/")[-1] if model else "model"
+    judul = f"Perbandingan Prompt — {nama_model} (zero-shot)"
+    plt.title(f"{judul}, n={n_samples}" if n_samples else judul)
     plt.legend()
     plt.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,23 +81,29 @@ def plot_accuracy_comparison(per_prompt: dict, out_path: Path):
     print(f"  tersimpan: {out_path}")
 
 
-def main(metrics_json: str):
+def main(metrics_json: str, figures_dir: Path):
     data = json.loads(Path(metrics_json).read_text(encoding="utf-8"))
-    per_prompt = data["per_prompt"]
+    # Figur untuk skripsi memakai angka TEST (held-out), bukan gabungan —
+    # dev sudah terpakai untuk memilih prompt sehingga angkanya optimistis.
+    bagian = data.get("split", {}).get("test")
+    per_prompt = bagian["per_prompt"] if bagian else data["per_prompt"]
+    n = bagian["n_samples"] if bagian else data.get("n_samples")
     model = data.get("model", "")
-    print(f"[INFO] Model: {model} | {len(per_prompt)} prompt\n")
+    print(f"[INFO] Model: {model} | {len(per_prompt)} prompt | n={n}"
+          f"{' (test/held-out)' if bagian else ''}\n")
 
     for name, m in per_prompt.items():
         acc = m["accuracy"] * 100
         plot_confusion(
             m["confusion_matrix"],
             f"Confusion Matrix — {name} (acc {acc:.1f}%)",
-            FIGURES_DIR / f"cm_{name}.png",
+            figures_dir / f"cm_{name}.png",
         )
-    plot_accuracy_comparison(per_prompt, FIGURES_DIR / "prompt_comparison.png")
-    print(f"\n[INFO] Semua figur di: {FIGURES_DIR}")
+    plot_accuracy_comparison(per_prompt, figures_dir / "prompt_comparison.png", n, model)
+    print(f"\n[INFO] Semua figur di: {figures_dir}")
 
 
 if __name__ == "__main__":
-    default_json = str(METRICS_DIR / "openrouter_metrics.json")
-    main(sys.argv[1] if len(sys.argv) > 1 else default_json)
+    hasil = dir_hasil(os.environ.get("OPENROUTER_MODEL", DEFAULT_MODEL))
+    main(sys.argv[1] if len(sys.argv) > 1 else str(hasil / "metrics.json"),
+         hasil / "figures")

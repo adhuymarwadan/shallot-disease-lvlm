@@ -25,7 +25,10 @@ def compute_metrics(true_labels: list[str], pred_labels: list[str]) -> dict:
     for cls in classes:
         tp = cm[cls][cls]
         fp = sum(cm[other][cls] for other in classes if other != cls)
-        fn = sum(cm[cls][other] for other in classes if other != cls)
+        # fn = seluruh baris kelas ini dikurangi yang benar — termasuk prediksi
+        # UNKNOWN. Kalau hanya menjumlah kelas valid, gambar yang gagal
+        # diklasifikasi hilang dari hitungan dan recall jadi terlalu tinggi.
+        fn = sum(cm[cls].values()) - tp
 
         precision = tp / (tp + fp) if (tp + fp) else 0.0
         recall    = tp / (tp + fn) if (tp + fn) else 0.0
@@ -44,6 +47,7 @@ def compute_metrics(true_labels: list[str], pred_labels: list[str]) -> dict:
         "per_class":       {k: {m: round(v2, 4) for m, v2 in v.items()} for k, v in per_class.items()},
         "confusion_matrix": {t: dict(cm[t]) for t in classes},
         "n_samples":       n,
+        "n_unknown":       sum(1 for p in pred_labels if p == "UNKNOWN"),
     }
 
 
@@ -59,32 +63,35 @@ def print_report(metrics: dict, prompt_name: str = ""):
         print(f"{cls:<26} {v['precision']*100:>5.1f}% {v['recall']*100:>5.1f}% {v['f1']*100:>5.1f}% {v['support']:>5}")
     print("-" * 50)
 
+    n_unk = metrics.get("n_unknown", 0)
+    if n_unk:
+        print(f"Gagal diklasifikasi (UNKNOWN): {n_unk} dari {metrics['n_samples']}")
+
     print("\nConfusion Matrix (baris=true, kolom=pred):")
     classes = list(metrics["per_class"].keys())
-    short = ["PB", "BLB", "DM", "Rust", "HL"]
-    header_row = f"{'':>5}" + "".join(f"{s:>6}" for s in short)
-    print(header_row)
+    # Kolom UNK ikut ditampilkan supaya tiap baris berjumlah sama dengan support.
+    kolom = classes + ["UNKNOWN"]
+    short = ["PB", "BLB", "DM", "Rust", "HL", "UNK"]
+    print(f"{'':>5}" + "".join(f"{s:>6}" for s in short))
     for cls, s in zip(classes, short):
         row = metrics["confusion_matrix"].get(cls, {})
-        vals = "".join(f"{row.get(c, 0):>6}" for c in classes)
+        vals = "".join(f"{row.get(c, 0):>6}" for c in kolom)
         print(f"{s:>5}{vals}")
 
 
-def evaluate_csv(csv_path: str):
-    """Evaluasi semua prompt dari file prompt_comparison.csv yang sudah ada."""
-    import csv
-    from src.prompts.templates import ALL_PROMPTS
+def _self_check():
+    """Prediksi UNKNOWN harus dihitung sebagai kegagalan, bukan diabaikan."""
+    trues = ["Rust"] * 4
+    m = compute_metrics(trues, ["Rust", "Rust", "UNKNOWN", "UNKNOWN"])
+    assert m["n_unknown"] == 2, m["n_unknown"]
+    assert m["per_class"]["Rust"]["support"] == 4, "UNKNOWN hilang dari support"
+    assert m["per_class"]["Rust"]["recall"] == 0.5, m["per_class"]["Rust"]["recall"]
+    assert m["accuracy"] == 0.5, m["accuracy"]
 
-    with open(csv_path, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-
-    for prompt_name in ALL_PROMPTS:
-        trues = [r["true_label"] for r in rows]
-        preds = [r[f"pred_{prompt_name}"] for r in rows]
-        m = compute_metrics(trues, preds)
-        print_report(m, prompt_name)
+    # Precision tidak boleh terpengaruh: UNKNOWN bukan false positive kelas mana pun
+    assert m["per_class"]["Rust"]["precision"] == 1.0, m["per_class"]["Rust"]["precision"]
+    print("Self-check metrics lulus.")
 
 
 if __name__ == "__main__":
-    from src.paths import METRICS_DIR
-    evaluate_csv(str(METRICS_DIR / "prompt_comparison.csv"))
+    _self_check()

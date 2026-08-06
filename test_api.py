@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.api import app
+from src.model.inference_api import Hasil
 
 client = TestClient(app)
 
@@ -24,12 +25,19 @@ if __name__ == "__main__":
     assert client.get("/health").json() == {"status": "ok"}
     print("✓  /health")
 
-    with patch("app.api.predict", return_value="CLASS: Rust\nCONFIDENCE: High\nREASON: pustules"):
+    # enhanced_v2 (default sekarang) tidak punya field CONFIDENCE — diganti
+    # SECOND_GUESS, jadi confidence yang diekstrak wajar bernilai None.
+    hasil_palsu = Hasil(
+        text="CLASS: Rust\nSECOND_GUESS: none\nKEY FEATURE: orange pustules",
+        finish_reason="stop",
+        provider="google",
+    )
+    with patch("app.api.predict", return_value=hasil_palsu):
         resp = client.post("/predict", files={"file": ("leaf.jpg", dummy_image_bytes(), "image/jpeg")})
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["label"] == "Rust", body
-    assert body["confidence"] == "High", body
+    assert body["confidence"] is None, body
     assert "patogen" in body["info"], body
     print("✓  POST /predict (mocked) → Rust")
 

@@ -16,7 +16,7 @@ from fastapi import FastAPI, UploadFile, HTTPException
 from PIL import Image
 
 from src.model.inference_api import predict
-from src.prompts.templates import ALL_PROMPTS
+from src.prompts.templates import ALL_PROMPTS, STRICT_PROMPTS
 from src.utils.parser import parse_output, extract_confidence
 from src.disease_info import DISEASE_INFO
 from src.preprocessing.image_processor import SUPPORTED_FORMATS
@@ -30,7 +30,7 @@ def health():
 
 
 @app.post("/predict")
-async def predict_endpoint(file: UploadFile, prompt: str = "enhanced"):
+async def predict_endpoint(file: UploadFile, prompt: str = "enhanced_v2"):
     if Path(file.filename).suffix.lower() not in SUPPORTED_FORMATS:
         raise HTTPException(400, f"Format tidak didukung. Gunakan: {sorted(SUPPORTED_FORMATS)}")
     if prompt not in ALL_PROMPTS:
@@ -42,16 +42,18 @@ async def predict_endpoint(file: UploadFile, prompt: str = "enhanced"):
         raise HTTPException(400, f"Gagal membuka gambar: {e}")
 
     try:
-        raw = predict(image, ALL_PROMPTS[prompt])
+        hasil = predict(image, ALL_PROMPTS[prompt])
     except RuntimeError as e:
         raise HTTPException(500, str(e))  # OPENROUTER_API_KEY belum di-set
     except Exception as e:
         raise HTTPException(502, f"Gagal memanggil model: {e}")  # network/rate-limit
 
-    label = parse_output(raw)
+    # strict=True untuk prompt berformat wajib (lihat STRICT_PROMPTS): output
+    # tanpa field jawaban berarti UNKNOWN, bukan ditebak dari teks reasoning.
+    label = parse_output(hasil.text, strict=prompt in STRICT_PROMPTS)
     return {
         "label": label,
-        "confidence": extract_confidence(raw),
+        "confidence": extract_confidence(hasil.text),
         "info": DISEASE_INFO.get(label, {}),
-        "raw": raw,
+        "raw": hasil.text,
     }

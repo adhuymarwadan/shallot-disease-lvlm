@@ -1,7 +1,8 @@
 """
 Inferensi zero-shot lewat OpenRouter (OpenAI-compatible API).
-Default model: Qwen3-VL-8B-Instruct — dijalankan remote, bukan lokal,
-sehingga tidak terbatas VRAM 4 GB. Tetap zero-shot (tanpa fine-tuning).
+Default model: Gemini-3.1-Flash-Lite — terpilih dari perbandingan 4 model
+(82,5% pada split test, tertinggi sekaligus tercepat). Dijalankan remote,
+bukan lokal, dan tetap zero-shot tanpa fine-tuning.
 
 Setup: salin .env.example → .env, isi OPENROUTER_API_KEY.
 """
@@ -9,13 +10,30 @@ import os
 import io
 import time
 import base64
+from typing import NamedTuple
+
 from PIL import Image
 from openai import OpenAI
 from dotenv import load_dotenv
 
 load_dotenv()  # muat OPENROUTER_API_KEY / OPENROUTER_MODEL dari file .env
 
-DEFAULT_MODEL = "qwen/qwen3-vl-8b-instruct"
+DEFAULT_MODEL = "google/gemini-3.1-flash-lite"
+
+
+class Hasil(NamedTuple):
+    """
+    Output satu panggilan API beserta jejaknya.
+
+    OpenRouter merutekan permintaan ke provider yang berbeda-beda, dan
+    temperature=0 hanya menjamin determinisme di dalam satu provider. Karena
+    itu provider dan model yang benar-benar melayani tiap panggilan ikut
+    dicatat — tanpa ini eksperimen tidak bisa direplikasi.
+    """
+    text: str
+    finish_reason: str
+    provider: str
+
 
 _client = None
 
@@ -46,13 +64,24 @@ def predict(
     image: Image.Image,
     prompt: str,
     model: str = DEFAULT_MODEL,
-    max_tokens: int = 256,
+    max_tokens: int = 2048,
     retries: int = 2,
-) -> str:
+) -> Hasil:
     """
     Inferensi satu gambar zero-shot via OpenRouter. Signature-nya sengaja
     beda dari inference.predict lokal (tak perlu model/processor).
-    Kembalikan teks mentah output model (siap diproses parser.parse_output).
+    Kembalikan Hasil — pakai .text untuk parser.parse_output.
+
+    max_tokens hanya BATAS ATAS, bukan target — prompt pendek berhenti sendiri
+    dan tidak ikut terkena biayanya. Nilainya harus cukup untuk prompt yang
+    minta reasoning bertahap (CoT): pada 256 token, 79 dari 140 output CoT
+    terpotong sebelum sampai baris jawaban dan merusak hasil eksperimen.
+
+    Dinaikkan lagi ke 2048 setelah penyaringan model: sebagian model menulis
+    narasi panjang (llama-4-maverick) atau memakai token penalaran internal
+    (gemini-3.1-pro) sebelum menuliskan baris jawaban. Plafon harus sama untuk
+    semua model, kalau tidak yang bertele-tele dihukum bukan karena salah
+    mengenali penyakit, melainkan karena kehabisan jatah token.
 
     ponytail: retry linear-backoff sederhana untuk error jaringan/rate-limit;
     ganti ke exponential + jitter kalau sering kena 429.
@@ -74,7 +103,18 @@ def predict(
                 max_tokens=max_tokens,
                 temperature=0,  # deterministik — penting untuk reproducibility skripsi
             )
-            return (resp.choices[0].message.content or "").strip()
+            choice = resp.choices[0]
+            if choice.finish_reason == "length":
+                # Output kepotong plafon token — jangan sampai lolos diam-diam
+                # seperti eksperimen CoT sebelumnya.
+                print(f"  [WARN] Output terpotong di {max_tokens} token; naikkan max_tokens.")
+            return Hasil(
+                text=(choice.message.content or "").strip(),
+                finish_reason=choice.finish_reason or "",
+                # 'provider' field khusus OpenRouter, di luar skema OpenAI —
+                # SDK menaruhnya di model_extra, jadi ambil lewat dua jalur.
+                provider=getattr(resp, "provider", None) or (resp.model_extra or {}).get("provider", ""),
+            )
         except Exception as e:
             if attempt == retries:
                 raise

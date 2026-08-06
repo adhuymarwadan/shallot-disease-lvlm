@@ -1,7 +1,6 @@
 """
 Parser output teks model → label kelas baku.
 """
-import re
 
 # Kata kunci per kelas untuk fuzzy matching
 CLASS_KEYWORDS = {
@@ -22,6 +21,7 @@ def _extract_class_field(text: str) -> str | None:
     final menang atas kelas yang cuma disebut di teks reasoning.
     Contoh: 'CLASS: Rust' → 'Rust' ; '...DIAGNOSIS: Downy Mildew' → 'Downy Mildew'
     """
+    import re
     matches = re.findall(r"(?:class|diagnosis)\s*:\s*(.+)", text, re.IGNORECASE)
     if not matches:
         return None
@@ -32,15 +32,20 @@ def _extract_class_field(text: str) -> str | None:
     return None
 
 
-def parse_output(raw_text: str) -> str:
+def parse_output(raw_text: str, strict: bool = False) -> str:
     """
     Ekstrak label kelas dari teks bebas model.
 
     Strategi (prioritas):
-    1. Ekstrak dari field 'CLASS:' jika ada (output structured/enhanced)
+    1. Ekstrak dari field 'CLASS:'/'DIAGNOSIS:' jika ada (structured/enhanced/cot)
     2. Exact match label dalam teks
     3. Keyword scan (fallback untuk output parafrase)
     Kembalikan "UNKNOWN" jika tidak ada yang cocok.
+
+    strict=True menghentikan proses di prioritas 1: dipakai untuk prompt yang
+    mewajibkan field jawaban (lihat templates.STRICT_PROMPTS). Tanpa ini,
+    output yang terpotong sebelum baris jawaban akan ditebak dari kata di teks
+    reasoning — sumber 23 prediksi "benar" palsu pada eksperimen CoT pertama.
     """
     text = raw_text.lower().strip()
 
@@ -48,6 +53,8 @@ def parse_output(raw_text: str) -> str:
     from_field = _extract_class_field(text)
     if from_field:
         return from_field
+    if strict:
+        return "UNKNOWN"
 
     # Prioritas 2: exact match label
     for label in VALID_CLASSES:
@@ -63,7 +70,15 @@ def parse_output(raw_text: str) -> str:
 
 
 def extract_confidence(raw: str) -> str | None:
-    """Ambil tingkat keyakinan dari output model bila ada (High/Medium/Low)."""
+    """
+    Ambil tingkat keyakinan dari output model bila ada (High/Medium/Low).
+
+    Field ini hanya ada di prompt lama (structured/enhanced) — enhanced_v2
+    menggantinya dengan SECOND_GUESS karena CONFIDENCE terbukti tidak
+    informatif (121 dari 124 jawaban "High"). Untuk enhanced_v2, fungsi ini
+    wajar mengembalikan None.
+    """
+    import re
     m = re.search(r"confidence\s*:\s*(high|medium|low)", raw, re.IGNORECASE)
     return m.group(1).capitalize() if m else None
 
@@ -85,16 +100,30 @@ if __name__ == "__main__":
         ("Step 1 - gray fuzzy coating, could resemble purple discoloration.\n"
          "DIAGNOSIS: Downy Mildew", "Downy Mildew"),
     ]
+    # Mode strict: tanpa field jawaban → UNKNOWN, tidak boleh menebak.
+    tests_strict = [
+        ("CLASS: Rust\nCONFIDENCE: High", "Rust"),
+        ("Step 1 - The leaf has purple spots with a yellow halo.\n"
+         "Step 2 - Comparing against Purple Blotch and", "UNKNOWN"),   # kepotong, dulu → Purple Blotch
+        ("The leaf shows orange pustules typical of rust.", "UNKNOWN"),  # tak ikut format
+    ]
+
     all_pass = True
     for raw, expected in tests:
         result = parse_output(raw)
-        status = "✓" if result == expected else "✗"
+        status = "OK" if result == expected else "X "
         if result != expected:
             all_pass = False
-        print(f"{status}  '{raw[:40]}...' → {result} (expected: {expected})")
+        print(f"{status}  '{raw[:40]}...' -> {result} (expected: {expected})")
+    for raw, expected in tests_strict:
+        result = parse_output(raw, strict=True)
+        status = "OK" if result == expected else "X "
+        if result != expected:
+            all_pass = False
+        print(f"{status}  [strict] '{raw[:32]}...' -> {result} (expected: {expected})")
 
     assert extract_confidence("CLASS: Rust\nCONFIDENCE: High\nREASON: x") == "High"
-    assert extract_confidence("no confidence field here") is None
-    print("✓  extract_confidence")
+    assert extract_confidence("CLASS: Rust\nSECOND_GUESS: none\nKEY FEATURE: x") is None
+    print("OK  extract_confidence")
 
     print("Semua test lulus!" if all_pass else "Ada test gagal.")

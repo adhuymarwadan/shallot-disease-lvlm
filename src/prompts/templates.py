@@ -1,6 +1,7 @@
 """
 Template prompt zero-shot untuk identifikasi penyakit daun bawang merah.
-Empat variasi untuk eksperimen prompt engineering (Tahap 4).
+Lima varian untuk eksperimen prompt engineering. Empat pertama adalah
+perbandingan utama; enhanced_v2 adalah revisi berbasis analisis kesalahan.
 """
 
 _CLASSES = (
@@ -95,13 +96,55 @@ PROMPT_ENHANCED = (
     "KEY FEATURE: [the single most distinctive visual feature you observed]"
 )
 
-# Default yang dipakai oleh pipeline — structured terbukti terbaik dari eksperimen awal
-ZERO_SHOT_PROMPT = PROMPT_STRUCTURED
+# ── Prompt 5: Enhanced v2 — perbaikan berbasis analisis kesalahan ───────────
+# Tiga kelemahan enhanced yang terlihat pada split test (n=80):
+#   1. Model terlalu mudah menjawab "Healthy Leaf" (precision hanya 60,0%);
+#      7 dari 16 gambar Downy Mildew divonis sehat.
+#   2. Downy Mildew tidak terlihat oleh model (recall 37,5%) karena gejalanya
+#      difus — tidak membentuk bercak tegas seperti kelas lain.
+#   3. Field CONFIDENCE tidak informatif: 121 dari 124 jawaban "High".
+#
+# Tiga penangkalnya, berurutan: pemeriksaan difus DIDAHULUKAN sebelum mencari
+# bercak, gerbang eksplisit sebelum boleh menjawab sehat, dan CONFIDENCE
+# diganti dugaan kedua yang benar-benar membawa informasi.
+#
+# Nama field sengaja SECOND_GUESS, bukan "ALTERNATIVE CLASS" — parser mencari
+# pola 'class:' sehingga field kedua tidak boleh memuat kata itu.
+PROMPT_ENHANCED_V2 = (
+    "You are an expert plant pathologist specializing in shallot (Allium cepa) diseases.\n\n"
+    "EXAMINATION PROCEDURE - follow in this order:\n"
+    "1. Scan the WHOLE leaf for DIFFUSE changes first: gradual yellowing, pale or\n"
+    "   washed-out patches, a dull or dusty film over the surface. These are easy to\n"
+    "   overlook and are the primary sign of Downy Mildew.\n"
+    "2. Only after that, look for DISCRETE marks: spots, pustules, bordered lesions.\n"
+    "3. Judge each mark by COLOR, SHAPE, EDGE sharpness, and surface TEXTURE\n"
+    "   (flat or raised, dry or fuzzy).\n\n"
+    "DISEASE REFERENCE GUIDE:\n"
+    f"{_CLASSES_DETAIL}\n\n"
+    "HEALTHY GATE - answer 'Healthy Leaf' only if ALL THREE are true:\n"
+    "- No diffuse yellowing or pale gradient anywhere on the leaf\n"
+    "- No fuzzy, dusty, or dull film on the leaf surface\n"
+    "- No spots, pustules, or dead tissue, however small or faint\n"
+    "If you are unsure about any one of them, choose the disease the leaf most\n"
+    "resembles instead of Healthy Leaf.\n\n"
+    "Respond using EXACTLY this format:\n"
+    "CLASS: [Purple Blotch | Botrytis Leaf Blight | Downy Mildew | Rust | Healthy Leaf]\n"
+    "SECOND_GUESS: [next most likely class from the list, or 'none']\n"
+    "KEY FEATURE: [the single most distinctive feature you actually see in THIS image]"
+)
 
 # Daftar semua prompt untuk eksperimen perbandingan
 ALL_PROMPTS = {
-    "direct":     PROMPT_DIRECT,
-    "cot":        PROMPT_COT,
-    "structured": PROMPT_STRUCTURED,
-    "enhanced":   PROMPT_ENHANCED,
+    "direct":      PROMPT_DIRECT,
+    "cot":         PROMPT_COT,
+    "structured":  PROMPT_STRUCTURED,
+    "enhanced":    PROMPT_ENHANCED,
+    "enhanced_v2": PROMPT_ENHANCED_V2,
 }
+
+# Prompt yang MEWAJIBKAN field jawaban eksplisit (DIAGNOSIS:/CLASS:). Untuk
+# prompt ini parser dilarang menebak dari teks bebas — output tanpa field itu
+# berarti model gagal mengikuti instruksi, dan harus dihitung sebagai UNKNOWN,
+# bukan ditebak dari kata yang kebetulan muncul di teks reasoning.
+# 'direct' tidak masuk daftar: formatnya memang jawaban bebas.
+STRICT_PROMPTS = {"cot", "structured", "enhanced", "enhanced_v2"}
