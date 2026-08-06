@@ -7,7 +7,7 @@ import 'models.dart';
 
 /// Panggil POST /predict (app/api.py). Pesan error backend (field `detail`
 /// dari HTTPException) diteruskan apa adanya, bukan pesan generik.
-Future<PredictResult> predictDisease(File image, {String prompt = 'enhanced'}) async {
+Future<PredictResult> predictDisease(File image, {String prompt = 'enhanced_v2'}) async {
   final uri = Uri.parse('$backendBaseUrl/predict?prompt=$prompt');
   final request = http.MultipartRequest('POST', uri)
     ..files.add(await http.MultipartFile.fromPath('file', image.path));

@@ -1,0 +1,14 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    // Berkas uji mengimpor dengan ekstensi .ts eksplisit karena dijalankan
+    // langsung oleh Node (--experimental-strip-types) yang mewajibkannya.
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  // tests/ dikecualikan dari typecheck aplikasi: modul bawaan Node ('node:test')
+  // tidak dapat diresolusi di bawah customConditions "react-native" milik Expo.
+  // Berkasnya tetap tervalidasi karena benar-benar dijalankan lewat `npm test`.
+  "exclude": ["node_modules", "tests"]
+}
